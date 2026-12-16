@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "last_updated": "2026-12-16T02:30:42Z",
+  "last_updated": "2026-12-16T17:27:36Z",
   "mosques": [
     {
       "id": "lmm",
@@ -18,7 +18,7 @@
         "fajr": "06:45",
         "dhuhr": "13:10",
         "asr": "15:15",
-        "maghrib": "16:59",
+        "maghrib": "17:00",
         "isha": "19:45"
       },
       "jummah_times": [
@@ -26,7 +26,7 @@
         "13:15"
       ],
       "khateeb": null,
-      "last_verified": "2026-12-16T02:30:42Z",
+      "last_verified": "2026-12-16T17:27:36Z",
       "schedule_month": "2026-12",
       "jamaat_schedule": {
         "2026-12-01": {
