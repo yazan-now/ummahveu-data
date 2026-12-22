@@ -14,17 +14,18 @@ USER_AGENT = "UmmahVeuDataBot/1.0 (+https://github.com/yazan-now/ummahveu-data)"
 LONDON_TIME_ZONE = "America/Toronto"
 LONDON_MOSQUE_MONTHLY_BASE_URL = "https://www.londonmosque.ca/page/pray_time/monthly"
 LONDON_MOSQUE_FRIDAY_URL = "https://www.londonmosque.ca/friday-prayers"
-PRAYER_TITLES = {
-  "Fajr" => "fajr",
-  "Dhuhr" => "dhuhr",
-  "Zuhr" => "dhuhr",
-  "Asr" => "asr",
-  "Maghrib" => "maghrib",
-  "Isha" => "isha"
-}.freeze
-REQUIRED_PRAYER_KEYS = PRAYER_TITLES.values.uniq.freeze
+REQUIRED_PRAYER_KEYS = %w[fajr dhuhr asr maghrib isha].freeze
 NOOR_GARDENS_ID = "mac_noor_gardens"
 NOOR_GARDENS_SOURCE_ID = "macnoorgardens"
+MUSLIM_WELLNESS_URL = "https://muslimwellness.ca/prayer"
+# The mosque's page draws its table from a yearly file kept here. The file name
+# changes, so it is read from the page; the location must not.
+MUSLIM_WELLNESS_DATA_PATTERN =
+  %r{https://raw\.githubusercontent\.com/OssamaMahmoud/random/[A-Za-z0-9_./-]+\.json}.freeze
+MUSLIM_WELLNESS_KEYS = {
+  "fajr" => "fajr", "dhuhr" => "zuhr", "asr" => "asr", "maghrib" => "maghrib", "isha" => "isha"
+}.freeze
+CLOCK_TIME = /\d{1,2}:\d{2}\s*(?:AM|PM)/i.freeze
 
 MOSQUES = [
   {
@@ -49,7 +50,9 @@ MOSQUES = [
     phone: "+1-519-936-2304",
     source_url: "https://centres.macnet.ca/macnoorgardens/",
     source_id: NOOR_GARDENS_SOURCE_ID,
-    source_type: "noor_official"
+    source_type: "mac_official",
+    page_must_show: ["MAC Noor Gardens", "457 Southdale Rd W", "N6P 1M7"],
+    jummah_labels: ["Prayer 1:", "Prayer 2:"]
   },
   {
     id: "mac_hyde_park",
@@ -59,8 +62,11 @@ MOSQUES = [
     lat: 43.0226,
     lng: -81.3340,
     phone: "+1-519-474-2588",
-    source_url: "https://masjidbox.com/prayer-times/mac-london",
-    source_type: "masjidbox"
+    source_url: "https://centres.macnet.ca/machydepark/",
+    source_id: "machydepark",
+    source_type: "mac_official",
+    page_must_show: ["MAC Hyde Park", "1175 Hyde Park Rd"],
+    jummah_labels: ["First Prayer", "Second Prayer"]
   },
   {
     id: "muslim_wellness",
@@ -70,8 +76,8 @@ MOSQUES = [
     lat: 43.0008,
     lng: -81.3221,
     phone: "+1-519-914-3377",
-    source_url: "https://masjidbox.com/prayer-times/muslim-wellness",
-    source_type: "masjidbox"
+    source_url: MUSLIM_WELLNESS_URL,
+    source_type: "muslim_wellness_official"
   }
 ].freeze
 
@@ -126,6 +132,8 @@ def stale_fallback(config, previous, date:)
   return nil unless prior
 
   record = prior.dup
+  return record if verified_today?(prior, date)
+
   if config.fetch(:id) == NOOR_GARDENS_ID
     record["jamaat_times"] = nil
     record["jummah_times"] = []
@@ -146,12 +154,25 @@ def stale_fallback(config, previous, date:)
   record
 end
 
-def london_today
+# The job runs several times a day, so a failed run can follow a good one. Times
+# read from the mosque's page earlier on the same London day are still today's.
+def verified_today?(record, date)
+  return false if record["jamaat_times"].nil? || record["stale_source"] || record["manual_override"]
+  return false if record["jamaat_schedule"]
+
+  london_date(Time.iso8601(record.fetch("last_verified"))) == date
+end
+
+def london_date(time)
   original_tz = ENV["TZ"]
   ENV["TZ"] = LONDON_TIME_ZONE
-  Date.today
+  Time.at(time.to_i).to_date
 ensure
   ENV["TZ"] = original_tz
+end
+
+def london_today
+  london_date(Time.now)
 end
 
 def london_mosque_monthly_url(date)
@@ -159,24 +180,7 @@ def london_mosque_monthly_url(date)
 end
 
 def text_from_html(fragment)
-  with_colons = fragment.gsub(
-    /<div class="styles__Wrapper-sc-1rm9q09-0[^"]*"[^>]*><\/div>/,
-    ":"
-  )
-  CGI.unescapeHTML(with_colons.gsub(/<[^>]+>/, " ").gsub(/\s+/, " ").strip)
-end
-
-def time_fragment_to_24h(fragment, ampm)
-  compact = "#{text_from_html(fragment)}#{ampm}".gsub(/\s+/, "")
-  match = compact.match(/\A(\d{1,2}):(\d{2})(AM|PM)\z/i)
-  raise "Could not parse time fragment: #{compact.inspect}" unless match
-
-  hour = match[1].to_i
-  minute = match[2].to_i
-  period = match[3].upcase
-  hour = 0 if period == "AM" && hour == 12
-  hour += 12 if period == "PM" && hour < 12
-  format("%02d:%02d", hour, minute)
+  CGI.unescapeHTML(fragment.gsub(/<[^>]+>/, " ").gsub("&nbsp;", " ").gsub(/\s+/, " ").strip)
 end
 
 def time_text_to_24h(text)
@@ -191,99 +195,43 @@ def time_text_to_24h(text)
   format("%02d:%02d", hour, minute)
 end
 
-def time_values_from(fragment)
-  fragment.scan(/<div class="time[^"]*"[^>]*>(.*?)<sup class="ampm"[^>]*>(AM|PM)<\/sup><\/div>/m)
-          .map { |body, ampm| time_fragment_to_24h(body, ampm) }
-end
-
-def title_from(item_html)
-  raw = item_html[/<div class="title[^"]*"[^>]*>(.*?)<\/div>/m, 1]
-  raise "Prayer card is missing a title." unless raw
-
-  text_from_html(raw)
-end
-
-def jumuah_title?(title)
-  normalized = title.downcase.gsub(/[^a-z]/, "")
-  normalized.start_with?("jumuah", "jummah")
-end
-
 def ordered_prayer_times(jamaat)
   REQUIRED_PRAYER_KEYS.each_with_object({}) do |key, ordered|
     ordered[key] = jamaat.fetch(key)
   end
 end
 
-def prayer_items_from(html)
-  html.scan(
-    /<div class="styles__Item-sc-1h272ay-1\b[^"]*"[^>]*>(.*?)(?=<div class="styles__Item-sc-1h272ay-1\b|<div class="styles__Wrapper-sc-fn1c8y-0\b)/m
-  ).flatten
-end
-
-def iqamah_times_from(html)
-  jamaat = {}
-
-  prayer_items_from(html).each do |item|
-    title = title_from(item)
-    key = PRAYER_TITLES[title]
-    times = time_values_from(item)
-    if key
-      raise "#{title} is missing iqamah time." if times.length < 2
-
-      jamaat[key] = times[1]
-    end
-  end
-
-  missing = REQUIRED_PRAYER_KEYS - jamaat.keys
-  raise "Missing iqamah values: #{missing.join(", ")}" unless missing.empty?
-
-  ordered_prayer_times(jamaat)
-end
-
-def jummah_times_from(html)
-  times = html.scan(/<div class="iqamah-time[^"]*"[^>]*>(.*?)<sup class="ampm"[^>]*>(AM|PM)<\/sup><\/div>/m)
-              .map { |body, ampm| time_fragment_to_24h(body, ampm) }
-              .uniq
-  return times unless times.empty?
-
-  html.scan(/<div class="athan-time[^"]*"[^>]*>(.*?)<sup class="ampm"[^>]*>(AM|PM)<\/sup><\/div>/m)
-      .map { |body, ampm| time_fragment_to_24h(body, ampm) }
-      .uniq
-end
-
-def verify_noor_gardens_metadata!(html)
+def verify_mac_centre_metadata!(html, config)
   text = text_from_html(html)
-  required_fragments = [
-    "MAC Noor Gardens",
-    "457 Southdale Rd W",
-    "N6P 1M7"
-  ]
-  missing = required_fragments.reject { |fragment| text.include?(fragment) }
+  missing = config.fetch(:page_must_show).reject { |fragment| text.include?(fragment) }
   return if missing.empty?
 
-  raise "MAC Noor Gardens official page is missing verified metadata: #{missing.join(", ")}"
+  raise "#{config.fetch(:name)} official page is missing verified metadata: #{missing.join(", ")}"
 end
 
-def noor_gardens_schedule_from(html, date)
-  verify_noor_gardens_metadata!(html)
+# MAC Noor Gardens and MAC Hyde Park run the same prayer-time plugin.
+def mac_centre_schedule_from(html, date, config)
+  name = config.fetch(:name)
+  id = config.fetch(:id)
+  verify_mac_centre_metadata!(html, config)
 
   wrapper = html[
     /<div class="dpt-horizontal-wrapper\b[^"]*"[^>]*>(.*?)<\/div>\s*<!-- END of wrapper container-->/m,
     1
   ]
-  raise "MAC Noor Gardens official page is missing the daily prayer schedule." unless wrapper
+  raise "#{name} official page is missing the daily prayer schedule." unless wrapper
 
   date_fragments = wrapper.scan(/<h3 class="date\b[^"]*"[^>]*>(.*?)<\/h3>/m).flatten
-  raise "MAC Noor Gardens schedule must display exactly one date." unless date_fragments.length == 1
+  raise "#{name} schedule must display exactly one date." unless date_fragments.length == 1
 
   date_text = text_from_html(date_fragments.first)
   unless date_text.match?(/\A(?:January|February|March|April|May|June|July|August|September|October|November|December) \d{1,2}, \d{4}\z/)
-    raise "MAC Noor Gardens schedule date is malformed: #{date_text.inspect}"
+    raise "#{name} schedule date is malformed: #{date_text.inspect}"
   end
 
   displayed_date = Date.strptime(date_text, "%B %d, %Y")
   unless displayed_date == date
-    raise "MAC Noor Gardens displayed date #{displayed_date.iso8601} does not match #{date.iso8601}."
+    raise "#{name} displayed date #{displayed_date.iso8601} does not match #{date.iso8601}."
   end
 
   athan_times = {}
@@ -292,13 +240,13 @@ def noor_gardens_schedule_from(html, date)
     cards = wrapper.scan(
       /<div class="prayer-time prayer-#{Regexp.escape(key)}\b[^"]*"[^>]*>(.*?)<\/div>\s*<!-- END of prayer time-->/m
     ).flatten
-    raise "MAC Noor Gardens must display exactly one #{key} row." unless cards.length == 1
+    raise "#{name} must display exactly one #{key} row." unless cards.length == 1
 
     card = cards.first
     starts = card.scan(/<div\s+class="prayer-start"[^>]*>(.*?)<\/div>/m).flatten
     jamaats = card.scan(/<div\s+class="prayer-jamaat"[^>]*>(.*?)<\/div>/m).flatten
     unless starts.length == 1 && jamaats.length == 1
-      raise "MAC Noor Gardens #{key} row must contain one Athan and one Jamaat time."
+      raise "#{name} #{key} row must contain one Athan and one Jamaat time."
     end
 
     athan_times[key] = time_text_to_24h(text_from_html(starts.first))
@@ -307,31 +255,85 @@ def noor_gardens_schedule_from(html, date)
 
   athan_times = ordered_prayer_times(athan_times)
   jamaat_times = ordered_prayer_times(jamaat_times)
-  validate_daily_times!(athan_times, "#{NOOR_GARDENS_ID}.athan_times")
-  validate_daily_times!(jamaat_times, "#{NOOR_GARDENS_ID}.jamaat_times")
-  REQUIRED_PRAYER_KEYS.each do |key|
-    next if minutes_since_midnight(athan_times.fetch(key), "#{NOOR_GARDENS_ID}.athan_times.#{key}") <=
-            minutes_since_midnight(jamaat_times.fetch(key), "#{NOOR_GARDENS_ID}.jamaat_times.#{key}")
-
-    raise "MAC Noor Gardens #{key} Jamaat time precedes its Athan time."
-  end
-
-  jummah_rows = html.scan(
-    /<h2\b[^>]*>\s*Prayer\s*1:\s*(\d{1,2}:\d{2}\s*(?:AM|PM))\s*<br\s*\/?>(?:\s|&nbsp;)*Prayer\s*2:\s*(\d{1,2}:\d{2}\s*(?:AM|PM))\s*<\/h2>/im
-  )
-  raise "MAC Noor Gardens must display exactly one two-prayer Jummah block." unless jummah_rows.length == 1
-
-  jummah_times = jummah_rows.first.map { |time| time_text_to_24h(time) }
-  validate_jummah_times!(jummah_times, "#{NOOR_GARDENS_ID}.jummah_times")
+  validate_daily_times!(athan_times, "#{id}.athan_times")
+  validate_daily_times!(jamaat_times, "#{id}.jamaat_times")
+  validate_jamaat_after_athan!(athan_times, jamaat_times, name)
 
   {
     "date" => displayed_date.iso8601,
     "athan_times" => athan_times,
     "jamaat_times" => jamaat_times,
-    "jummah_times" => jummah_times
+    "jummah_times" => mac_centre_jummah_times_from(html, config)
   }
 rescue ArgumentError => e
-  raise "MAC Noor Gardens schedule date is invalid: #{e.message}"
+  raise "#{name} schedule date is invalid: #{e.message}"
+end
+
+# Reads the words on the page, not the tags around them. Noor Gardens changed a
+# heading from h2 to p in November 2026 and lost all its times for five weeks.
+def mac_centre_jummah_times_from(html, config)
+  first, second = config.fetch(:jummah_labels).map { |label| Regexp.escape(label) }
+  blocks = text_from_html(html).scan(/#{first}\s*(#{CLOCK_TIME})\s*#{second}\s*(#{CLOCK_TIME})/i)
+  raise "#{config.fetch(:name)} must display exactly one two-prayer Jummah block." unless blocks.length == 1
+
+  times = blocks.first.map { |time| time_text_to_24h(time) }
+  validate_jummah_times!(times, "#{config.fetch(:id)}.jummah_times")
+  times
+end
+
+def validate_jamaat_after_athan!(athan_times, jamaat_times, name)
+  REQUIRED_PRAYER_KEYS.each do |key|
+    next if minutes_since_midnight(athan_times.fetch(key), "#{name} #{key} Athan") <=
+            minutes_since_midnight(jamaat_times.fetch(key), "#{name} #{key} Jamaat")
+
+    raise "#{name} #{key} Jamaat time precedes its Athan time."
+  end
+end
+
+def muslim_wellness_data_url_from(html)
+  urls = html.scan(MUSLIM_WELLNESS_DATA_PATTERN).uniq
+  raise "Muslim Wellness page must load exactly one prayer data file." unless urls.length == 1
+
+  urls.first
+end
+
+# Rows are matched on the full date. The mosque's own page ignores the year, so
+# in early January it can show last year's times; this feed shows none instead.
+def muslim_wellness_schedule_from(json, date)
+  month = date.strftime("%Y-%m-")
+  schedule = JSON.parse(json).each_with_object({}) do |row, days|
+    day = row.fetch("d_date")
+    next unless day.start_with?(month)
+    raise "Muslim Wellness file lists #{day} twice." if days.key?(day)
+
+    athan = muslim_wellness_times(row, "begins")
+    jamaat = muslim_wellness_times(row, "jamah")
+    validate_jamaat_after_athan!(athan, jamaat, "Muslim Wellness #{day}")
+    days[day] = jamaat
+  end
+  raise "Muslim Wellness file has no times for #{date.iso8601}." unless schedule.key?(date.iso8601)
+
+  validate_schedule!(schedule, "muslim_wellness.jamaat_schedule")
+  schedule.sort.to_h
+end
+
+def muslim_wellness_times(row, column)
+  MUSLIM_WELLNESS_KEYS.each_with_object({}) do |(key, source_key), times|
+    value = row.fetch("#{source_key}_#{column}")
+    match = value.match(/\A(\d{1,2}):(\d{2}):\d{2}\z/)
+    raise "Muslim Wellness #{key} time is malformed: #{value.inspect}" unless match
+
+    times[key] = format("%02d:%s", match[1].to_i, match[2])
+  end
+end
+
+def muslim_wellness_jummah_times_from(html)
+  cells = html.scan(%r{<(\w+)[^>]*\bid="jumah-time"[^>]*>(.*?)</\1>}m).map(&:last)
+  raise "Muslim Wellness page must show exactly one Jummah cell." unless cells.length == 1
+
+  times = text_from_html(cells.first).scan(CLOCK_TIME).map { |time| time_text_to_24h(time) }
+  validate_jummah_times!(times, "muslim_wellness.jummah_times")
+  times
 end
 
 def london_mosque_official_iqamah_times_from(html, date)
@@ -598,27 +600,22 @@ def build_record(config, verified_at, date: london_today)
   source_url = source_type == "lmm_official" ? london_mosque_monthly_url(date) : config.fetch(:source_url)
   html = fetch_html(source_url)
   jamaat_schedule = nil
-  noor_schedule = nil
-  jamaat_times =
-    case source_type
-    when "lmm_official"
-      jamaat_schedule = london_mosque_official_monthly_schedule_from(html, date)
-      jamaat_schedule.fetch(date.iso8601)
-    when "noor_official"
-      noor_schedule = noor_gardens_schedule_from(html, date)
-      noor_schedule.fetch("jamaat_times")
-    else
-      iqamah_times_from(html)
-    end
-  jummah_times =
-    case source_type
-    when "lmm_official"
-      london_mosque_jummah_times_from(fetch_html(config.fetch(:jummah_source_url)))
-    when "noor_official"
-      noor_schedule.fetch("jummah_times")
-    else
-      jummah_times_from(html)
-    end
+  case source_type
+  when "lmm_official"
+    jamaat_schedule = london_mosque_official_monthly_schedule_from(html, date)
+    jamaat_times = jamaat_schedule.fetch(date.iso8601)
+    jummah_times = london_mosque_jummah_times_from(fetch_html(config.fetch(:jummah_source_url)))
+  when "mac_official"
+    centre = mac_centre_schedule_from(html, date, config)
+    jamaat_times = centre.fetch("jamaat_times")
+    jummah_times = centre.fetch("jummah_times")
+  when "muslim_wellness_official"
+    jamaat_schedule = muslim_wellness_schedule_from(fetch_html(muslim_wellness_data_url_from(html)), date)
+    jamaat_times = jamaat_schedule.fetch(date.iso8601)
+    jummah_times = muslim_wellness_jummah_times_from(html)
+  else
+    raise "Unknown source type #{source_type.inspect}."
+  end
   record = {
     "id" => config.fetch(:id),
     "name" => config.fetch(:name),
@@ -628,7 +625,7 @@ def build_record(config, verified_at, date: london_today)
     "lng" => config.fetch(:lng),
     "phone" => config.fetch(:phone),
     "logo_url" => nil,
-    "data_source" => source_type == "masjidbox" ? "masjidbox" : "official_website",
+    "data_source" => "official_website",
     "source_url" => source_url,
     "source_id" => config[:source_id],
     "jamaat_times" => jamaat_times,
@@ -695,6 +692,10 @@ def validate_dataset!(data)
   raise "mosque set changed: #{actual_ids.inspect}" unless actual_ids == expected_ids
 
   mosques.each { |record| validate_fallback_record!(record) }
+end
+
+def mosques_without_times(data)
+  data.fetch("mosques").select { |mosque| mosque["jamaat_times"].nil? }.map { |mosque| mosque.fetch("short_name") }
 end
 
 def write_data(data, output_path: OUTPUT_PATH)

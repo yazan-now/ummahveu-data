@@ -66,64 +66,6 @@ class UpdateLondonMasjidsTest < Minitest::Test
     assert_equal(["12:00", "13:15"], london_mosque_jummah_times_from(html))
   end
 
-  def test_masjidbox_friday_jumuah_card_never_substitutes_for_daily_dhuhr
-    html = <<~HTML
-      <div class="styles__Item-sc-1h272ay-1 test">
-        <div class="title">Fajr</div>
-        <div class="time">4:24<sup class="ampm">AM</sup></div>
-        <div class="time">5:00<sup class="ampm">AM</sup></div>
-      </div>
-      <div class="styles__Item-sc-1h272ay-1 test">
-        <div class="title">Jumuah 1</div>
-        <div class="time">12:00<sup class="ampm">PM</sup></div>
-        <div class="time">12:30<sup class="ampm">PM</sup></div>
-      </div>
-      <div class="styles__Item-sc-1h272ay-1 test">
-        <div class="title">Asr</div>
-        <div class="time">5:22<sup class="ampm">PM</sup></div>
-        <div class="time">5:45<sup class="ampm">PM</sup></div>
-      </div>
-      <div class="styles__Item-sc-1h272ay-1 test">
-        <div class="title">Maghrib</div>
-        <div class="time">8:43<sup class="ampm">PM</sup></div>
-        <div class="time">8:50<sup class="ampm">PM</sup></div>
-      </div>
-      <div class="styles__Item-sc-1h272ay-1 test">
-        <div class="title">Isha</div>
-        <div class="time">10:11<sup class="ampm">PM</sup></div>
-        <div class="time">10:21<sup class="ampm">PM</sup></div>
-      </div>
-      <div class="styles__Wrapper-sc-fn1c8y-0"></div>
-    HTML
-
-    error = assert_raises(RuntimeError) { iqamah_times_from(html) }
-    assert_match(/Missing iqamah values: dhuhr/, error.message)
-  end
-
-  def test_special_prayer_cards_do_not_replace_regular_daily_prayers
-    html = <<~HTML
-      #{masjidbox_daily_prayer_card("Fajr", "4:24", "5:00", "AM")}
-      #{masjidbox_daily_prayer_card("Dhuhr", "1:22", "1:50", "PM")}
-      #{masjidbox_daily_prayer_card("Eid Prayer", "7:00", "8:30", "AM")}
-      #{masjidbox_daily_prayer_card("Asr", "5:22", "5:45", "PM")}
-      #{masjidbox_daily_prayer_card("Maghrib", "8:43", "8:50", "PM")}
-      #{masjidbox_daily_prayer_card("Taraweeh", "10:30", "11:00", "PM")}
-      #{masjidbox_daily_prayer_card("Isha", "10:11", "10:21", "PM")}
-      <div class="styles__Wrapper-sc-fn1c8y-0"></div>
-    HTML
-
-    assert_equal(
-      {
-        "fajr" => "05:00",
-        "dhuhr" => "13:50",
-        "asr" => "17:45",
-        "maghrib" => "20:50",
-        "isha" => "22:21"
-      },
-      iqamah_times_from(html)
-    )
-  end
-
   def test_record_validation_rejects_blank_impossible_and_non_chronological_times
     blank = valid_record
     blank["jamaat_times"]["fajr"] = ""
@@ -143,10 +85,10 @@ class UpdateLondonMasjidsTest < Minitest::Test
       <h1>MAC Noor Gardens</h1>
       <footer>457 Southdale Rd W, London, ON N6P 1M7</footer>
     HTML
-    verify_noor_gardens_metadata!(verified_html)
+    verify_mac_centre_metadata!(verified_html, noor_gardens_config)
 
     error = assert_raises(RuntimeError) do
-      verify_noor_gardens_metadata!("<h1>MAC Noor Gardens</h1><footer>London, Ontario</footer>")
+      verify_mac_centre_metadata!("<h1>MAC Noor Gardens</h1><footer>London, Ontario</footer>", noor_gardens_config)
     end
     assert_match(/457 Southdale Rd W/, error.message)
     assert_match(/N6P 1M7/, error.message)
@@ -261,6 +203,100 @@ class UpdateLondonMasjidsTest < Minitest::Test
     assert_raises(RuntimeError) { validate_record!(status) }
   end
 
+  # The heading tag changed from h2 to p in November 2026 and took all five
+  # daily prayers down with it. The words are what counts, not the tag.
+  def test_noor_gardens_jummah_does_not_depend_on_the_heading_tag
+    html = noor_gardens_homepage_fixture
+           .sub('<h2 class="elementor-heading-title elementor-size-default">', '<p class="elementor-heading-title">')
+           .sub(%r{(Prayer 2: 1:30 PM\s*)</h2>}, '\1</p>')
+    refute_match(/<h2[^>]*>\s*Prayer 1/, html)
+
+    assert_equal(["12:00", "13:30"], noor_gardens_schedule_from(html, Date.new(2026, 8, 31)).fetch("jummah_times"))
+  end
+
+  def test_hyde_park_uses_its_official_page
+    record = stub(:fetch_html, hyde_park_homepage_fixture) do
+      build_record(config_for("mac_hyde_park"), "2026-08-31T20:22:00Z", date: Date.new(2026, 8, 31))
+    end
+
+    assert_equal("official_website", record.fetch("data_source"))
+    assert_equal("https://centres.macnet.ca/machydepark/", record.fetch("source_url"))
+    assert_equal("05:56", record.fetch("jamaat_times").fetch("fajr"))
+    assert_equal("21:42", record.fetch("jamaat_times").fetch("isha"))
+    assert_equal(["12:15", "13:30"], record.fetch("jummah_times"))
+  end
+
+  def test_hyde_park_rejects_another_centres_page_and_an_old_date
+    date = Date.new(2026, 8, 31)
+    wrong = assert_raises(RuntimeError) { mac_centre_schedule_from(noor_gardens_homepage_fixture, date, config_for("mac_hyde_park")) }
+    old = assert_raises(RuntimeError) { mac_centre_schedule_from(hyde_park_homepage_fixture, date.next_day, config_for("mac_hyde_park")) }
+
+    assert_match(/missing verified metadata/, wrong.message)
+    assert_match(/does not match 2026-09-01/, old.message)
+  end
+
+  def test_muslim_wellness_uses_the_file_its_own_page_loads
+    pages = { MUSLIM_WELLNESS_URL => muslim_wellness_page_fixture, MUSLIM_WELLNESS_DATA_URL => muslim_wellness_data_fixture }
+    record = stub(:fetch_html, ->(url) { pages.fetch(url) }) do
+      build_record(config_for("muslim_wellness"), "2026-12-22T14:00:00Z", date: Date.new(2026, 12, 22))
+    end
+
+    assert_equal(
+      { "fajr" => "06:45", "dhuhr" => "12:45", "asr" => "15:00", "maghrib" => "17:02", "isha" => "19:45" },
+      record.fetch("jamaat_times")
+    )
+    assert_equal(["14:00"], record.fetch("jummah_times"))
+    assert_equal("2026-12", record.fetch("schedule_month"))
+    assert_equal(31, record.fetch("jamaat_schedule").length)
+    assert_equal("official_website", record.fetch("data_source"))
+  end
+
+  def test_muslim_wellness_keeps_every_jummah_time_in_the_cell
+    html = '<td id="jumah-time" colspan="2"><span>1:30 PM</span><br><span>2:30 PM</span></td>'
+    assert_equal(["13:30", "14:30"], muslim_wellness_jummah_times_from(html))
+  end
+
+  def test_muslim_wellness_never_reuses_last_years_file
+    error = assert_raises(RuntimeError) { muslim_wellness_schedule_from(muslim_wellness_data_fixture, Date.new(2027, 12, 22)) }
+    assert_match(/no times for 2027-12-22/, error.message)
+  end
+
+  def test_muslim_wellness_rejects_jamaat_before_the_prayer_starts
+    broken = muslim_wellness_data_fixture.sub('"zuhr_jamah":"12:45:00"', '"zuhr_jamah":"12:05:00"')
+    error = assert_raises(RuntimeError) { muslim_wellness_schedule_from(broken, Date.new(2026, 12, 22)) }
+    assert_match(/dhuhr Jamaat time precedes/, error.message)
+  end
+
+  def test_muslim_wellness_only_follows_its_known_data_location
+    elsewhere = muslim_wellness_page_fixture.sub("OssamaMahmoud/random", "someone-else/random")
+    error = assert_raises(RuntimeError) { muslim_wellness_data_url_from(elsewhere) }
+    assert_match(/exactly one prayer data file/, error.message)
+  end
+
+  # The job runs several times a day. A failed later run must not wipe times
+  # that were read from the mosque's page earlier the same day.
+  def test_fallback_keeps_times_verified_earlier_the_same_london_day
+    prior = noor_gardens_record # verified 2026-08-31 16:22 in London
+    same_day = stale_fallback(noor_gardens_config, { NOOR_GARDENS_ID => prior }, date: Date.new(2026, 8, 31))
+    next_day = stale_fallback(noor_gardens_config, { NOOR_GARDENS_ID => prior }, date: Date.new(2026, 9, 1))
+
+    assert_equal(prior, same_day)
+    assert_nil(next_day.fetch("jamaat_times"))
+  end
+
+  def test_fallback_counts_the_day_in_london_not_utc
+    prior = noor_gardens_record.merge("last_verified" => "2026-09-01T02:00:00Z") # still 31 August in London
+    fallback = stale_fallback(noor_gardens_config, { NOOR_GARDENS_ID => prior }, date: Date.new(2026, 9, 1))
+    assert_nil(fallback.fetch("jamaat_times"))
+  end
+
+  def test_mosques_without_current_times_are_named
+    fine = noor_gardens_record
+    stale = valid_record.merge("jamaat_times" => nil, "stale_source" => true)
+    assert_equal(["LMM"], mosques_without_times("mosques" => [fine, stale]))
+    assert_empty(mosques_without_times("mosques" => [fine]))
+  end
+
   def test_record_validation_requires_distinct_ordered_jummah_list
     missing = valid_record
     missing["jummah_times"] = []
@@ -287,7 +323,7 @@ class UpdateLondonMasjidsTest < Minitest::Test
   end
 
   def test_stale_fallback_drops_wrong_day_daily_times_but_keeps_verified_metadata
-    date = Date.new(2026, 7, 30)
+    date = Date.new(2026, 7, 31)
     prior = valid_record
     previous = { "lmm" => prior }
     fallback = stale_fallback(MOSQUES.first, previous, date: date)
@@ -394,6 +430,50 @@ class UpdateLondonMasjidsTest < Minitest::Test
 
   private
 
+  def noor_gardens_schedule_from(html, date)
+    mac_centre_schedule_from(html, date, noor_gardens_config)
+  end
+
+  def config_for(id)
+    MOSQUES.find { |mosque| mosque.fetch(:id) == id }
+  end
+
+  def hyde_park_homepage_fixture
+    noor_gardens_homepage_fixture
+      .sub("<title>MAC Noor Gardens</title>", "<title>MAC Hyde Park Centre</title>")
+      .sub(%r{<h2 class="elementor-heading-title elementor-size-default">\s*Prayer 1:.*?</h2>}m, <<~HTML)
+        <div><h2 class="elementor-heading-title">First Prayer</h2></div><div><h2>12:15 PM</h2></div>
+        <div><h2 class="elementor-heading-title">Second Prayer</h2></div><div><h2>1:30 PM</h2></div>
+      HTML
+      .sub("457 Southdale Rd W, London, ON N6P 1M7", "1175 Hyde Park Rd, Unit 9, London, ON N6H 5K5")
+  end
+
+  MUSLIM_WELLNESS_DATA_URL =
+    "https://raw.githubusercontent.com/OssamaMahmoud/random/refs/heads/main/MWN-prayer-times-v26.json"
+
+  def muslim_wellness_page_fixture
+    <<~HTML
+      <title>Muslim Wellness</title>
+      <script>fetch('#{MUSLIM_WELLNESS_DATA_URL}').then(res => res.json())</script>
+      <div>Jumah</div><div id="jumah-time" class="text-block">2:00 PM</div>
+    HTML
+  end
+
+  def muslim_wellness_data_fixture
+    JSON.generate(
+      (1..31).map do |day|
+        {
+          "d_date" => format("2026-12-%02d", day),
+          "fajr_begins" => "6:28:00", "fajr_jamah" => "6:45:00",
+          "zuhr_begins" => "12:25:00", "zuhr_jamah" => "12:45:00",
+          "asr_begins" => "14:38:00", "asr_jamah" => "15:00:00",
+          "maghrib_begins" => "16:55:00", "maghrib_jamah" => "17:02:00",
+          "isha_begins" => "18:21:00", "isha_jamah" => "19:45:00"
+        }
+      end
+    )
+  end
+
   def noor_gardens_config
     MOSQUES.find { |mosque| mosque.fetch(:id) == NOOR_GARDENS_ID }
   end
@@ -434,7 +514,7 @@ class UpdateLondonMasjidsTest < Minitest::Test
       "short_name" => config.fetch(:short_name),
       "address" => config.fetch(:address),
       "source_url" => config.fetch(:source_url),
-      "data_source" => config.fetch(:source_type) == "masjidbox" ? "masjidbox" : "official_website"
+      "data_source" => "official_website"
     )
   end
 
@@ -462,16 +542,6 @@ class UpdateLondonMasjidsTest < Minitest::Test
       "khateeb" => nil,
       "last_verified" => "2026-07-30T09:11:54Z"
     }
-  end
-
-  def masjidbox_daily_prayer_card(title, athan, iqamah, period)
-    <<~HTML
-      <div class="styles__Item-sc-1h272ay-1 test">
-        <div class="title">#{title}</div>
-        <div class="time">#{athan}<sup class="ampm">#{period}</sup></div>
-        <div class="time">#{iqamah}<sup class="ampm">#{period}</sup></div>
-      </div>
-    HTML
   end
 
   def noor_gardens_homepage_fixture(

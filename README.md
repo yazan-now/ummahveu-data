@@ -30,20 +30,23 @@ to reproduce historical publication evidence, never as the live schedule.
   `https://www.londonmosque.ca/friday-prayers`.
 - The LMM record includes a `jamaat_schedule` map for the whole official month,
   while `jamaat_times` remains the current-day row for older app builds.
-- MAC Noor Gardens uses its official centre page at
-  `https://centres.macnet.ca/macnoorgardens/` to verify identity and address.
-- MAC Noor Gardens remains metadata-only with daily iqamah and Jummah
-  unavailable. The feed never derives current times from an old timetable.
-- MAC Hyde Park and Muslim Wellness use their public Masjidbox pages.
+- MAC Noor Gardens and MAC Hyde Park use their official centre pages,
+  `https://centres.macnet.ca/macnoorgardens/` and
+  `https://centres.macnet.ca/machydepark/`. The page must show the centre's name
+  and address and today's date. These pages give one day at a time.
+- Muslim Wellness uses `https://muslimwellness.ca/prayer`: the Jummah time on the
+  page, and the yearly file the page loads for the five daily prayers. Rows must
+  match the full date, so last year's file is never reused. Each January the
+  mosque has no times here until it uploads the new year.
+- Masjidbox is not used. It answers GitHub's servers with 403, and that block is
+  respected rather than worked around.
 - If a source page cannot be fetched or parsed, the updater fails instead of
   publishing guessed times.
 - Every timed candidate must contain all five regular daily prayers in
-  chronological order, plus a separate chronological Jummah list. The explicit
-  MAC Noor Gardens metadata-only record instead carries `jummah_status` as
-  `unavailable`, `jamaat_times` as `null`, and an empty Jummah list. Eid,
+  chronological order, plus a separate chronological Jummah list. Eid,
   Taraweeh, and other special cards are not treated as regular daily prayers.
 - Each source fetch is attempted three times. If one source remains unavailable,
-  its last verified record is carried forward; if every source fails, the
+  times read earlier the same day are kept, and older times are dropped; if every source fails, the
   published file is left untouched.
 
 ## Mosques In This Feed
@@ -59,8 +62,9 @@ to reproduce historical publication evidence, never as the live schedule.
 ruby scripts/update_london_masjids.rb
 ```
 
-The GitHub Actions workflow runs the same command daily and can also be
-triggered manually from GitHub.
+The GitHub Actions workflow runs the same command three times a day and can also
+be triggered manually from GitHub. It publishes first, then fails the run if any
+mosque has no times for today, so GitHub reports it.
 
 ## Emergency Manual Override
 
