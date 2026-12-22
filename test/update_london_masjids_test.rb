@@ -273,6 +273,14 @@ class UpdateLondonMasjidsTest < Minitest::Test
     assert_match(/exactly one prayer data file/, error.message)
   end
 
+  def test_muslim_wellness_data_link_cannot_climb_out_of_its_folder
+    ["main/../../../../other/repo/main/", "main/sub/", "other-branch/"].each do |path|
+      page = muslim_wellness_page_fixture.sub("main/MWN", "#{path}MWN")
+      assert_raises(RuntimeError, path) { muslim_wellness_data_url_from(page) }
+    end
+    assert_equal(MUSLIM_WELLNESS_DATA_URL, muslim_wellness_data_url_from(muslim_wellness_page_fixture))
+  end
+
   # The job runs several times a day. A failed later run must not wipe times
   # that were read from the mosque's page earlier the same day.
   def test_fallback_keeps_times_verified_earlier_the_same_london_day
