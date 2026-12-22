@@ -21,7 +21,7 @@ MUSLIM_WELLNESS_URL = "https://muslimwellness.ca/prayer"
 # The mosque's page draws its table from a yearly file kept here. The file name
 # changes, so it is read from the page; the location must not.
 MUSLIM_WELLNESS_DATA_PATTERN =
-  %r{https://raw\.githubusercontent\.com/OssamaMahmoud/random/[A-Za-z0-9_./-]+\.json}.freeze
+  %r{https://raw\.githubusercontent\.com/OssamaMahmoud/random/refs/heads/main/[A-Za-z0-9_][A-Za-z0-9_.-]*\.json}.freeze
 MUSLIM_WELLNESS_KEYS = {
   "fajr" => "fajr", "dhuhr" => "zuhr", "asr" => "asr", "maghrib" => "maghrib", "isha" => "isha"
 }.freeze
