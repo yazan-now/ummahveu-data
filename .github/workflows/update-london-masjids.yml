@@ -3,7 +3,9 @@ name: Update London Masjid Data
 on:
   workflow_dispatch:
   schedule:
-    - cron: "30 6 * * *"
+    # Shortly after midnight in London, then twice more. GitHub often starts
+    # scheduled jobs hours late, and two mosques publish only the current day.
+    - cron: "17 5,9,13 * * *"
 
 permissions:
   contents: write
@@ -40,3 +42,13 @@ jobs:
           git add london-masjids.json
           git commit -m "chore: update London masjid data"
           git push
+
+      # The feed is already published. This only turns the run red, so a mosque
+      # that stops refreshing is noticed instead of staying empty for weeks.
+      - name: Every mosque has times for today
+        run: |
+          ruby -r ./scripts/update_london_masjids.rb -e '
+            names = mosques_without_times(JSON.parse(File.read("london-masjids.json")))
+            abort("No current times for #{names.join(", ")}") unless names.empty?
+            puts "All mosques have times."
+          '
