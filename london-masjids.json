@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "last_updated": "2026-12-25T12:20:28Z",
+  "last_updated": "2026-12-25T19:22:01Z",
   "mosques": [
     {
       "id": "lmm",
@@ -26,7 +26,7 @@
         "13:15"
       ],
       "khateeb": null,
-      "last_verified": "2026-12-25T12:20:28Z",
+      "last_verified": "2026-12-25T19:22:01Z",
       "schedule_month": "2026-12",
       "jamaat_schedule": {
         "2026-12-01": {
@@ -272,7 +272,7 @@
         "13:30"
       ],
       "khateeb": null,
-      "last_verified": "2026-12-25T12:20:28Z"
+      "last_verified": "2026-12-25T19:22:01Z"
     },
     {
       "id": "mac_hyde_park",
@@ -286,14 +286,19 @@
       "data_source": "official_website",
       "source_url": "https://centres.macnet.ca/machydepark/",
       "source_id": "machydepark",
-      "jamaat_times": null,
+      "jamaat_times": {
+        "fajr": "06:59",
+        "dhuhr": "13:00",
+        "asr": "15:45",
+        "maghrib": "17:03",
+        "isha": "19:00"
+      },
       "jummah_times": [
         "12:15",
         "13:30"
       ],
       "khateeb": null,
-      "last_verified": "2026-12-24T19:34:15Z",
-      "stale_source": true
+      "last_verified": "2026-12-25T19:22:01Z"
     },
     {
       "id": "muslim_wellness",
@@ -318,7 +323,7 @@
         "14:00"
       ],
       "khateeb": null,
-      "last_verified": "2026-12-25T12:20:28Z",
+      "last_verified": "2026-12-25T19:22:01Z",
       "schedule_month": "2026-12",
       "jamaat_schedule": {
         "2026-12-01": {
